@@ -10,6 +10,19 @@ public interface IMediaScanRunner
         Guid scanRunId,
         IProgress<MediaScanProgress> progress,
         CancellationToken cancellationToken = default);
+    Task<Result<ScanRun>> ScanAsync(
+        Guid mediaSourceId,
+        Guid scanRunId,
+        IProgress<MediaScanProgress> progress,
+        MediaScanMode mode,
+        CancellationToken cancellationToken = default) =>
+        ScanAsync(mediaSourceId, scanRunId, progress, cancellationToken);
+}
+
+public enum MediaScanMode
+{
+    Full,
+    IncrementalOutsideStableRootDirectories,
 }
 
 public sealed record MediaScanProgress(

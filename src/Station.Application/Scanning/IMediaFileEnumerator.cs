@@ -5,6 +5,8 @@ namespace Station.Application.Scanning;
 public interface IMediaFileEnumerator
 {
     IAsyncEnumerable<MediaEnumerationEntry> EnumerateAsync(MediaSource source, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<MediaEnumerationEntry> EnumerateOutsideRootDirectoriesAsync(MediaSource source, IReadOnlyCollection<string> excludedDirectoryNames, CancellationToken cancellationToken = default) =>
+        EnumerateAsync(source, cancellationToken);
 }
 
 public enum MediaEntryKind { PlayableMedia, LyricsSidecar, IgnoredArchive }

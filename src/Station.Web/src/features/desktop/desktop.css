@@ -345,6 +345,9 @@
 .ktv-setting-readonly span, .ktv-setting-readonly small { display: block; }
 .ktv-setting-readonly small { margin-top: 3px; color: var(--ktv-muted); font-size: 11px; }
 .ktv-setting-readonly b { color: var(--ktv-green); font-weight: 500; }
+.ktv-catalog-scan-panel { margin-bottom: 16px; }
+.ktv-catalog-scan-status { display: grid; gap: 5px; margin-top: 15px; padding: 12px 14px; border: 1px solid var(--ktv-line); border-radius: 10px; color: var(--ktv-muted); background: rgba(255,255,255,.04); font-size: 12px; }
+.ktv-catalog-scan-status strong { color: var(--ktv-text); font-size: 13px; font-weight: 600; }
 
   @media (max-width: 980px) {
   .ktv-playback-dashboard, .ktv-room-dashboard { grid-template-columns: 1fr; }

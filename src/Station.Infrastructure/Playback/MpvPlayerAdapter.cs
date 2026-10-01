@@ -220,6 +220,12 @@ public sealed class MpvPlayerAdapter : IPlayerAdapter
                 }
                 catch (TimeoutException)
                 {
+                    if (await IsRequestedMediaLoadedAsync(request.MediaPath, cancellationToken).ConfigureAwait(false))
+                    {
+                        await TraceAsync("load.event_missing_but_media_loaded", $"playback={request.PlaybackId}; file-loaded event was not observed");
+                        await SendCommandAsync(cancellationToken, "set_property", "pause", false).ConfigureAwait(false);
+                        return await RefreshSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    }
                     throw new TimeoutException("等待 file-loaded 超时（媒体加载等待上限至少 120 秒）。");
                 }
                 // mpv retains the previous pause property when replacing a file.
@@ -394,10 +400,29 @@ public sealed class MpvPlayerAdapter : IPlayerAdapter
             : activeId is null
                 ? PlayerLifecycleState.Idle
                 : pause.ValueKind == JsonValueKind.True ? PlayerLifecycleState.Paused : PlayerLifecycleState.Playing;
-        var next = new PlayerSnapshot(nextState, activeId, TimeSpan.FromSeconds(position ?? 0),
+        var next = new PlayerSnapshot(nextState, activeId, TimeSpan.FromSeconds(Math.Max(0, position ?? 0)),
             duration is null ? null : TimeSpan.FromSeconds(duration.Value), volume, audioId, subtitleId, tracks, current.Failure);
         SetSnapshot(next);
         return next;
+    }
+
+    private async Task<bool> IsRequestedMediaLoadedAsync(string requestedPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var path = await GetPropertyAsync("path", cancellationToken).ConfigureAwait(false);
+            if (path.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(path.GetString())) return false;
+            var idle = await GetPropertyAsync("idle-active", cancellationToken).ConfigureAwait(false);
+            var duration = await GetOptionalDoublePropertyAsync("duration", cancellationToken).ConfigureAwait(false);
+            var actualPath = Path.GetFullPath(path.GetString()!);
+            var expectedPath = Path.GetFullPath(requestedPath);
+            return idle.ValueKind == JsonValueKind.False && duration is > 0 &&
+                string.Equals(actualPath, expectedPath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is MpvCommandException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     private async Task<JsonElement> GetPropertyAsync(string name, CancellationToken cancellationToken)

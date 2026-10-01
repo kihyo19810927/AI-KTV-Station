@@ -23,25 +23,39 @@ public sealed class MediaScanService(
     ISongSearchIndex? searchIndex = null) : IMediaScanRunner
 {
     private const int CheckpointBatchSize = 100;
+    private static readonly string[] StableRootDirectories =
+    [
+        "16年", "17年", "18年", "19年", "20年", "21年", "22年", "23年", "24年", "25年",
+        "2008-2015年", "歌星分类大全", "国语", "其它", "粤语",
+    ];
 
     public async Task<Result<ScanRun>> ScanAsync(Guid mediaSourceId, CancellationToken cancellationToken = default)
     {
-        return await ScanCoreAsync(mediaSourceId, Guid.NewGuid(), null, cancellationToken);
+        return await ScanCoreAsync(mediaSourceId, Guid.NewGuid(), null, MediaScanMode.Full, cancellationToken);
     }
+
+    public Task<Result<ScanRun>> ScanAsync(
+        Guid mediaSourceId,
+        Guid scanRunId,
+        IProgress<MediaScanProgress> progress,
+        CancellationToken cancellationToken = default) =>
+        ScanAsync(mediaSourceId, scanRunId, progress, MediaScanMode.Full, cancellationToken);
 
     public async Task<Result<ScanRun>> ScanAsync(
         Guid mediaSourceId,
         Guid scanRunId,
         IProgress<MediaScanProgress> progress,
+        MediaScanMode mode = MediaScanMode.Full,
         CancellationToken cancellationToken = default)
     {
-        return await ScanCoreAsync(mediaSourceId, scanRunId, progress, cancellationToken);
+        return await ScanCoreAsync(mediaSourceId, scanRunId, progress, mode, cancellationToken);
     }
 
     private async Task<Result<ScanRun>> ScanCoreAsync(
         Guid mediaSourceId,
         Guid scanRunId,
         IProgress<MediaScanProgress>? progress,
+        MediaScanMode mode,
         CancellationToken cancellationToken)
     {
         var source = await repository.FindSourceAsync(mediaSourceId, cancellationToken);
@@ -68,8 +82,15 @@ public sealed class MediaScanService(
 
         try
         {
-            foreach (var stored in await repository.ListFilesAsync(source.Id, cancellationToken)) existing.Add(Normalize(stored.RelativePath), stored);
-            await foreach (var entry in fileEnumerator.EnumerateAsync(source, cancellationToken))
+            var scoped = mode == MediaScanMode.IncrementalOutsideStableRootDirectories;
+            var storedFiles = scoped
+                ? await repository.ListFilesOutsideRootDirectoriesAsync(source.Id, StableRootDirectories, cancellationToken)
+                : await repository.ListFilesAsync(source.Id, cancellationToken);
+            foreach (var stored in storedFiles) existing.Add(Normalize(stored.RelativePath), stored);
+            var entries = scoped
+                ? fileEnumerator.EnumerateOutsideRootDirectoriesAsync(source, StableRootDirectories, cancellationToken)
+                : fileEnumerator.EnumerateAsync(source, cancellationToken);
+            await foreach (var entry in entries)
             {
                 run.DiscoveredFiles++;
                 run.CheckpointRelativePath = entry.RelativePath;
@@ -82,6 +103,16 @@ public sealed class MediaScanService(
                     continue;
                 }
                 seen.Add(relativePath);
+                if (scoped && existing.ContainsKey(relativePath))
+                {
+                    // JSON-imported entries can have placeholder timestamps and no probe
+                    // fingerprint. Treating them as changed here would re-probe the whole
+                    // historical catalog every time the user checks for new songs.
+                    run.IndexedFiles++;
+                    run.CachedFiles++;
+                    Report(run, progress);
+                    continue;
+                }
                 var isNew = false;
                 var legacySuccess = existing.TryGetValue(relativePath, out var previous) && previous.ProbeFingerprint is null &&
                     previous.DurationSeconds is not null && previous.LastErrorCode is null &&
@@ -144,6 +175,7 @@ public sealed class MediaScanService(
                 Report(run, progress);
             }
 
+            if (!scoped)
             foreach (var file in existing.Values)
             {
                 var lyrics = lyricsSidecars.GetValueOrDefault(WithoutExtension(Normalize(file.RelativePath)));
@@ -161,7 +193,7 @@ public sealed class MediaScanService(
                 }
             }
 
-            if (run.ErrorCount == 0)
+            if (!scoped && run.ErrorCount == 0)
             {
                 foreach (var file in existing.Values.Where(x => !seen.Contains(Normalize(x.RelativePath)) && x.Availability != AvailabilityStatus.Offline))
                 {
@@ -180,7 +212,7 @@ public sealed class MediaScanService(
                 Report(run, progress);
                 await ProbePendingAsync(source, pendingProbes, run, concurrency, progress, cancellationToken);
             }
-            run.Phase = basicOnly ? "BasicIndexComplete" : "Complete";
+            run.Phase = scoped ? "IncrementalComplete" : basicOnly ? "BasicIndexComplete" : "Complete";
             run.Status = ScanStatus.Completed;
             run.CompletedAt = DateTimeOffset.UtcNow;
             source.LastScanAt = run.CompletedAt;

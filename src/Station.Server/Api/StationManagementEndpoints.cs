@@ -5,6 +5,7 @@ using Station.Application.Health;
 using Station.Application.Library;
 using Station.Application.Playback;
 using Station.Application.Rooms;
+using Station.Application.Scanning;
 using Station.Server.Security;
 using Station.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -36,6 +37,7 @@ public static class StationManagementEndpoints
         management.MapPut("/library/favorites/{songId:guid}", SetDesktopFavoriteAsync).WithName("SetDesktopFavorite");
         management.MapPut("/settings", SaveSettingsAsync).WithName("SaveStationSettings");
         management.MapPost("/catalog/import", ImportCatalogAsync).WithName("ImportPortableCatalog");
+        management.MapPost("/catalog/scan", ScanCatalogForNewFilesAsync).WithName("ScanCatalogForNewFiles");
         management.MapGet("/health", CheckHealthAsync).WithName("CheckStationHealth");
         management.MapGet("/diagnostics/recent", ReadDiagnosticsAsync).WithName("ReadStationDiagnostics");
         management.MapGet("/playback/failures", ReadPlaybackFailuresAsync).WithName("ReadPlaybackFailures");
@@ -215,6 +217,42 @@ public static class StationManagementEndpoints
         return Results.Ok(result.Value);
     }
 
+    private static async Task<IResult> ScanCatalogForNewFilesAsync(
+        HttpContext context,
+        LocalCatalogScanRequest request,
+        StationDbContext database,
+        IScanCoordinator scans,
+        CancellationToken cancellationToken)
+    {
+        if (!IsLocal(context)) return LocalOnly();
+        if (string.IsNullOrWhiteSpace(request.MountRoot))
+            return StationApiEndpoints.Problem(new Error("catalog.mount_root_required", "当前媒体挂载路径不能为空。"));
+        string root;
+        try { root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.MountRoot)); }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return StationApiEndpoints.Problem(new Error("catalog.mount_root_invalid", "当前媒体挂载路径无效。"));
+        }
+
+        const string sourceName = "115 JSON 曲库";
+        var source = await database.MediaSources
+            .Where(item => item.Name == sourceName && item.IsEnabled)
+            .OrderBy(source => source.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (source is null)
+            return StationApiEndpoints.Problem(new Error("catalog.source_not_imported", "此挂载路径还没有导入过曲库索引，请先完成一次初始导入。"));
+
+        if (!string.Equals(source.RootPath, root, StringComparison.OrdinalIgnoreCase))
+        {
+            source.RootPath = root;
+            await database.SaveChangesAsync(cancellationToken);
+        }
+        var started = scans.Start(source.Id, MediaScanMode.IncrementalOutsideStableRootDirectories);
+        return started.IsSuccess
+            ? Results.Accepted($"/api/scans/{started.Value.ScanRunId}", started.Value)
+            : StationApiEndpoints.Problem(started.Error);
+    }
+
     private static async Task<IResult> CheckHealthAsync(HttpContext context, IStationHealthService health, CancellationToken cancellationToken)
     {
         if (!IsLocal(context)) return LocalOnly();
@@ -265,6 +303,7 @@ public static class StationManagementEndpoints
     private static IResult LocalOnly() => StationApiEndpoints.Problem(new Error("auth.local_only", "Station management is available only on the host."));
 
     public sealed record LocalCatalogImportRequest(string? IndexPath, string? MountRoot);
+    public sealed record LocalCatalogScanRequest(string? MountRoot);
     public sealed record LocalQrOverlayRequest(string? Content);
     public sealed record DesktopFavoriteRequest(bool Favorite);
     public sealed record LocalHostRoomRequest(string? HostNickname, int? MaxQueuedSongsPerGuest);

@@ -8,8 +8,19 @@ public sealed class FileSystemMediaFileEnumerator : IMediaFileEnumerator
 {
     public async IAsyncEnumerable<MediaEnumerationEntry> EnumerateAsync(MediaSource source, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        await foreach (var entry in EnumerateFromAsync(source, source.RootPath, null, cancellationToken)) yield return entry;
+    }
+
+    public async IAsyncEnumerable<MediaEnumerationEntry> EnumerateOutsideRootDirectoriesAsync(MediaSource source, IReadOnlyCollection<string> excludedDirectoryNames, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var excluded = excludedDirectoryNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await foreach (var entry in EnumerateFromAsync(source, source.RootPath, excluded, cancellationToken)) yield return entry;
+    }
+
+    private static async IAsyncEnumerable<MediaEnumerationEntry> EnumerateFromAsync(MediaSource source, string startDirectory, IReadOnlySet<string>? excludedRootDirectories, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         var pending = new Stack<string>();
-        pending.Push(source.RootPath);
+        pending.Push(startDirectory);
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -29,7 +40,12 @@ public sealed class FileSystemMediaFileEnumerator : IMediaFileEnumerator
                 directoryError = MediaEnumerationEntry.Error(ToRelative(source.RootPath, directory), "scan.directory_unreadable");
             }
             if (directoryError is not null) { yield return directoryError; continue; }
-            foreach (var child in directories.OrderDescending()) pending.Push(child);
+            var atRoot = string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.RootPath)), StringComparison.OrdinalIgnoreCase);
+            foreach (var child in directories.OrderDescending())
+            {
+                if (atRoot && excludedRootDirectories?.Contains(Path.GetFileName(child)) == true) continue;
+                pending.Push(child);
+            }
             foreach (var info in files.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
             {
                 var path = info.FullName;

@@ -229,21 +229,22 @@ public sealed class QueuePlaybackOrchestratorTests
     }
 
     [Fact]
-    public async Task Load_timeout_retries_current_then_halts_without_consuming_the_next_song()
+    public async Task Load_timeout_retries_then_skips_each_failed_song_and_advances_the_queue()
     {
         var player = new FakePlayer { FailLoad = true };
         var store = new MemoryPlaybackStore(Item(1), Item(2), Item(3));
         var errors = new MemoryFailureStore();
         var service = Create(player, store, 2, errors);
         await service.StartAsync(store.RoomId);
-        Assert.True(service.Current.IsHalted);
-        Assert.Equal(3, player.Loads.Count);
-        Assert.Single(player.Loads.Select(x => x.MediaPath).Distinct());
-        Assert.Single(store.Completed);
-        Assert.Equal(3, errors.Errors.Count);
-        Assert.Equal(QueueItemStatus.Waiting, store.Statuses[store.Items[0].QueueItemId]);
+        Assert.False(service.Current.IsHalted);
+        Assert.Null(service.Current.QueueItemId);
+        Assert.Equal(9, player.Loads.Count);
+        Assert.Equal(3, player.Loads.Select(x => x.MediaPath).Distinct().Count());
+        Assert.Equal(3, store.Completed.Count);
+        Assert.Equal(9, errors.Errors.Count);
+        Assert.All(store.Items, item => Assert.Equal(QueueItemStatus.Failed, store.Statuses[item.QueueItemId]));
         Assert.All(errors.Errors, error => Assert.True(error.IsRetryable));
-        Assert.Contains("HaltPlayback", errors.Errors.Last().DiagnosticSummary);
+        Assert.Contains("SkipCurrent", errors.Errors.Last().DiagnosticSummary);
     }
 
     [Fact]

@@ -104,9 +104,15 @@ public sealed class EfProfileLibraryRepository(StationDbContext database, TimePr
 
     public async Task<Result<bool>> SetFavoriteAsync(Guid profileId, Guid songId, bool favorite, CancellationToken cancellationToken = default)
     {
-        var playlist = await database.ProfilePlaylists.Include(x => x.Items).SingleOrDefaultAsync(x => x.UserProfileId == profileId && x.Kind == ProfilePlaylistKind.Favorites, cancellationToken);
-        if (playlist is null || !await database.Songs.AnyAsync(x => x.Id == songId, cancellationToken))
+        var profile = await database.UserProfiles.Include(x => x.Playlists)
+            .SingleOrDefaultAsync(x => x.Id == profileId && !x.IsArchived, cancellationToken);
+        if (profile is null || !await database.Songs.AnyAsync(x => x.Id == songId, cancellationToken))
             return Result<bool>.Failure(new Error("profile.song_not_found", "Song or profile was not found."));
+        await EnsureSystemPlaylistsAsync(profile, clock.GetUtcNow(), cancellationToken);
+        var playlist = await database.ProfilePlaylists.Include(x => x.Items)
+            .SingleOrDefaultAsync(x => x.UserProfileId == profileId && x.Kind == ProfilePlaylistKind.Favorites, cancellationToken);
+        if (playlist is null)
+            return Result<bool>.Failure(new Error("profile.favorites_unavailable", "The favorites playlist could not be initialized."));
         var item = playlist.Items.SingleOrDefault(x => x.SongId == songId);
         if (favorite && item is null) playlist.Items.Add(new ProfilePlaylistItem { SongId = songId, Position = playlist.Items.Count + 1, AddedAt = clock.GetUtcNow() });
         if (!favorite && item is not null) database.ProfilePlaylistItems.Remove(item);

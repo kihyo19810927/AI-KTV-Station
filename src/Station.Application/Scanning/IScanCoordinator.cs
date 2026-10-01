@@ -6,6 +6,7 @@ namespace Station.Application.Scanning;
 public interface IScanCoordinator
 {
     Result<ScanOperationStatus> Start(Guid mediaSourceId);
+    Result<ScanOperationStatus> Start(Guid mediaSourceId, MediaScanMode mode) => Start(mediaSourceId);
     Result<ScanOperationStatus> Get(Guid scanRunId);
     Result<ScanOperationStatus> Cancel(Guid scanRunId);
 }

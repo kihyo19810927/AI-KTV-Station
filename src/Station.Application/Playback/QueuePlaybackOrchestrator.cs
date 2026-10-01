@@ -271,6 +271,18 @@ public sealed class QueuePlaybackOrchestrator(
             await FinishCurrentAsync(retainedStatus, PlaybackOutcome.Failed, failure.Code, cancellationToken).ConfigureAwait(false);
             return;
         }
+        if (decision.RestartPlayer)
+        {
+            await player.StopAsync(cancellationToken).ConfigureAwait(false);
+            var start = await player.StartAsync(cancellationToken).ConfigureAwait(false);
+            if (start.IsFailure)
+            {
+                halted = true;
+                continuationGate?.Suspend();
+                await FinishCurrentAsync(QueueItemStatus.Failed, PlaybackOutcome.Failed, start.Error.Code, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+        }
         await FinishCurrentAsync(QueueItemStatus.Failed, PlaybackOutcome.Failed, failure.Code, cancellationToken).ConfigureAwait(false);
         await StartNextCoreAsync(cancellationToken).ConfigureAwait(false);
     }

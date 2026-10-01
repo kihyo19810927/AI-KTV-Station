@@ -12,7 +12,9 @@ public sealed class ScanCoordinator(IServiceScopeFactory scopeFactory) : IScanCo
     private readonly Dictionary<Guid, Operation> operations = [];
     private bool disposed;
 
-    public Result<ScanOperationStatus> Start(Guid mediaSourceId)
+    public Result<ScanOperationStatus> Start(Guid mediaSourceId) => Start(mediaSourceId, MediaScanMode.Full);
+
+    public Result<ScanOperationStatus> Start(Guid mediaSourceId, MediaScanMode mode)
     {
         if (mediaSourceId == Guid.Empty) return Failure("scan.invalid_source_id", "Media source id is required.");
         Operation operation;
@@ -23,7 +25,7 @@ public sealed class ScanCoordinator(IServiceScopeFactory scopeFactory) : IScanCo
                 return Failure("scan.already_running", "A scan for this media source is already running.");
             var now = DateTimeOffset.UtcNow;
             var status = new ScanOperationStatus(Guid.NewGuid(), mediaSourceId, ScanStatus.Pending, now, null, 0, 0, 0, null);
-            operation = new Operation(status, new CancellationTokenSource());
+            operation = new Operation(status, new CancellationTokenSource(), mode);
             operations.Add(status.ScanRunId, operation);
             operation.Execution = Task.Run(() => ExecuteAsync(operation), CancellationToken.None);
         }
@@ -90,9 +92,9 @@ public sealed class ScanCoordinator(IServiceScopeFactory scopeFactory) : IScanCo
             AverageProbeMilliseconds = value.AverageProbeMilliseconds,
             Phase = value.Phase,
         }));
-        var result = await runner.ScanAsync(operation.Status.MediaSourceId, operation.Status.ScanRunId, progress, operation.Cancellation.Token);
+        var result = await runner.ScanAsync(operation.Status.MediaSourceId, operation.Status.ScanRunId, progress, operation.Mode, operation.Cancellation.Token);
         if (!result.IsSuccess) return (ScanStatus.Failed, result.Error.Code);
-        if (result.Value.Status == ScanStatus.Completed)
+        if (result.Value.Status == ScanStatus.Completed && operation.Mode == MediaScanMode.Full)
             await scope.ServiceProvider.GetRequiredService<ISongSearchIndex>().RebuildAsync(operation.Cancellation.Token);
         return (result.Value.Status, result.Value.ErrorSummary);
     }
@@ -127,10 +129,11 @@ public sealed class ScanCoordinator(IServiceScopeFactory scopeFactory) : IScanCo
     private static bool IsActive(ScanStatus status) => status is ScanStatus.Pending or ScanStatus.Running;
     private static Result<ScanOperationStatus> Failure(string code, string message) => Result<ScanOperationStatus>.Failure(new(code, message));
 
-    private sealed class Operation(ScanOperationStatus status, CancellationTokenSource cancellation)
+    private sealed class Operation(ScanOperationStatus status, CancellationTokenSource cancellation, MediaScanMode mode)
     {
         public ScanOperationStatus Status { get; set; } = status;
         public CancellationTokenSource Cancellation { get; } = cancellation;
+        public MediaScanMode Mode { get; } = mode;
         public Task Execution { get; set; } = Task.CompletedTask;
     }
 
