@@ -18,26 +18,19 @@ public sealed class EfPlaybackQueueStore(StationDbContext database, IMediaProbe?
             .OrderBy(x => x.Position)
             .FirstOrDefaultAsync(cancellationToken);
         if (item is null) return null;
-        if (item.Status == QueueItemStatus.ProbeFailed)
-        {
-            var failedMedia = item.Song.MediaFiles.OrderBy(x => x.Id).FirstOrDefault();
-            return new(item.Id, roomId, item.SongId, failedMedia?.Id ?? Guid.Empty,
-                failedMedia is null ? string.Empty : Path.Combine(failedMedia.MediaSource.RootPath, failedMedia.RelativePath),
-                new PlayerFailure(failedMedia?.LastErrorCode ?? "media_probe.failed", PlayerFailureKind.MediaLoadFailed, false,
-                    "Media probing failed after three attempts."));
-        }
         var candidates = item.Song.MediaFiles
             .Where(x => x.MediaSource.IsEnabled)
             .OrderBy(x => x.Id)
             .ToArray();
         var media = candidates
-            .Where(x => x.Availability == AvailabilityStatus.Available && x.MediaSource.IsEnabled && x.MediaSource.Availability == AvailabilityStatus.Available)
+            .Where(x => x.Availability == AvailabilityStatus.Available &&
+                x.MediaSource.Availability is AvailabilityStatus.Available or AvailabilityStatus.Unknown)
             .FirstOrDefault()
             // A prior transient CloudDrive/mpv read failure may have marked a
             // file unreadable. Keep it eligible for a later real playback
             // attempt while the source itself is online.
             ?? candidates.FirstOrDefault(x => x.Availability == AvailabilityStatus.Unreadable &&
-                x.MediaSource.IsEnabled && x.MediaSource.Availability == AvailabilityStatus.Available);
+                x.MediaSource.Availability is AvailabilityStatus.Available or AvailabilityStatus.Unknown);
         if (media is null)
         {
             var knownMedia = candidates.FirstOrDefault();
@@ -48,7 +41,8 @@ public sealed class EfPlaybackQueueStore(StationDbContext database, IMediaProbe?
             return new(item.Id, roomId, item.SongId, Guid.Empty, string.Empty,
                 new PlayerFailure("player.media_missing", PlayerFailureKind.MediaLoadFailed, false, "Song has no indexed media."));
         }
-        if (mediaProbe is not null && string.IsNullOrEmpty(media.ProbeFingerprint))
+        if (mediaProbe is not null && item.Status != QueueItemStatus.ProbeFailed &&
+            string.IsNullOrEmpty(media.ProbeFingerprint) && media.LastErrorCode is null)
         {
             var path = Path.Combine(media.MediaSource.RootPath, media.RelativePath);
             var probe = await mediaProbe.ProbeAsync(path, cancellationToken);

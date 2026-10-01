@@ -9,3 +9,5 @@ KTVS-025 将单次播放器故障和业务恢复策略分离。`PlaybackRecovery
 `PlaybackRecoveryService` 在返回决定前记录 `PlaybackError`。可重试的 `MediaLoadFailed` 只记录错误，不把媒体永久标成不可读；来源在线时，历史 `Unreadable` 媒体仍允许后续重试。`EfPlaybackFailureStore` 保留歌曲、媒体索引和错误历史。
 
 队列的 ffprobe 预探测是建议性检查：三次失败会写入 `LastErrorCode` 和本机诊断日志，但队列仍进入 `Waiting` 并由 mpv 实际加载。日志记录 ffprobe 退出码、精简 stderr、耗时和安全文件名，以及 mpv `end-file` 的错误字段与播放列表代次，不写入完整媒体路径。模拟 403、断挂、命令超时与恢复由 KTVS-050 覆盖；真实 115/CloudDrive 错误映射和恢复时延仍待实机验收。
+
+RC46 验收发现：增量扫描的局部探测错误曾使整个来源变成 `Unknown`，重启后预探测将全部歌曲视为不可用。`Unknown` 只表示来源状态未确认，仍允许已索引的 `Available`/`Unreadable` 媒体进入 ffprobe 与 mpv；`Offline` 继续阻止播放。历史 `ProbeFailed` 队列项只要仍有候选媒体，也直接交给 mpv，不重复执行第 4 次 ffprobe。

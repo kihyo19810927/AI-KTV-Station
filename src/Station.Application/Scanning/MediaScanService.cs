@@ -79,6 +79,7 @@ public sealed class MediaScanService(
         var concurrency = Math.Clamp(settings.ProbeConcurrency, 1, 4);
         var pendingProbes = new List<MediaFile>();
         var indexedSongs = new HashSet<Guid>();
+        var rootEnumerationFailed = false;
 
         try
         {
@@ -94,7 +95,13 @@ public sealed class MediaScanService(
             {
                 run.DiscoveredFiles++;
                 run.CheckpointRelativePath = entry.RelativePath;
-                if (entry.IsError) { run.ErrorCount++; run.ErrorSummary = entry.ErrorCode; continue; }
+                if (entry.IsError)
+                {
+                    run.ErrorCount++;
+                    run.ErrorSummary = entry.ErrorCode;
+                    if (entry.RelativePath is "." or "") rootEnumerationFailed = true;
+                    continue;
+                }
                 var relativePath = Normalize(entry.RelativePath);
                 if (entry.Kind == MediaEntryKind.IgnoredArchive) continue;
                 if (entry.Kind == MediaEntryKind.LyricsSidecar)
@@ -216,7 +223,9 @@ public sealed class MediaScanService(
             run.Status = ScanStatus.Completed;
             run.CompletedAt = DateTimeOffset.UtcNow;
             source.LastScanAt = run.CompletedAt;
-            source.Availability = run.ErrorCount == 0 ? AvailabilityStatus.Available : AvailabilityStatus.Unknown;
+            // A failed file probe or child directory does not make the whole
+            // mounted source unavailable. Only failure to enumerate its root does.
+            source.Availability = rootEnumerationFailed ? AvailabilityStatus.Unknown : AvailabilityStatus.Available;
             await repository.SaveChangesAsync(cancellationToken);
             Report(run, progress);
             return Result<ScanRun>.Success(run);

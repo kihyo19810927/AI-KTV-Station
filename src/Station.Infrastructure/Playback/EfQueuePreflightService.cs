@@ -21,7 +21,7 @@ public sealed class EfQueuePreflightService(StationDbContext database, IMediaPro
             .FirstOrDefaultAsync(cancellationToken);
         if (item is null) return false;
         var onlineMedia = item.Song.MediaFiles.Where(file => file.MediaSource.IsEnabled &&
-                file.MediaSource.Availability == AvailabilityStatus.Available)
+                file.MediaSource.Availability is AvailabilityStatus.Available or AvailabilityStatus.Unknown)
             .OrderBy(file => file.Id).ToArray();
         var media = onlineMedia.FirstOrDefault(file => file.Availability == AvailabilityStatus.Available)
             ?? onlineMedia.FirstOrDefault(file => file.Availability == AvailabilityStatus.Unreadable);

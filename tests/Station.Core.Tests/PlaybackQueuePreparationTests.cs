@@ -9,8 +9,10 @@ namespace Station.Core.Tests;
 
 public sealed class PlaybackQueuePreparationTests
 {
-    [Fact]
-    public async Task Previously_unreadable_media_is_retried_when_its_source_is_online()
+    [Theory]
+    [InlineData(AvailabilityStatus.Available)]
+    [InlineData(AvailabilityStatus.Unknown)]
+    public async Task Previously_unreadable_media_is_retried_when_its_source_may_be_online(AvailabilityStatus sourceAvailability)
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"ai-ktv-queue-retry-{Guid.NewGuid():N}.db");
         try
@@ -20,7 +22,7 @@ public sealed class PlaybackQueuePreparationTests
                 .Options;
             await using var database = new StationDbContext(options);
             await database.Database.MigrateAsync();
-            var source = new MediaSource { Name = "fixture", RootPath = Path.GetTempPath(), Availability = AvailabilityStatus.Available };
+            var source = new MediaSource { Name = "fixture", RootPath = Path.GetTempPath(), Availability = sourceAvailability };
             var media = CreateMedia(source, "retry.mkv", 10, DateTimeOffset.Parse("2026-09-01T00:00:00Z"));
             media.Availability = AvailabilityStatus.Unreadable;
             media.ProbeFingerprint = "already-probed";
@@ -44,7 +46,7 @@ public sealed class PlaybackQueuePreparationTests
     }
 
     [Fact]
-    public async Task Probe_failed_head_is_skipped_without_a_fourth_probe_and_next_waiting_item_is_probed()
+    public async Task Probe_failed_head_is_offered_to_player_without_a_fourth_probe_and_next_waiting_item_is_probed()
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"ai-ktv-queue-probe-{Guid.NewGuid():N}.db");
         try
@@ -59,7 +61,7 @@ public sealed class PlaybackQueuePreparationTests
             {
                 Name = "fixture",
                 RootPath = Path.Combine(Path.GetTempPath(), "ai-ktv-fixture"),
-                Availability = AvailabilityStatus.Available,
+                Availability = AvailabilityStatus.Unknown,
             };
             var firstMedia = CreateMedia(source, "first.mkv", 10, DateTimeOffset.Parse("2026-09-01T00:00:00Z"));
             var secondMedia = CreateMedia(source, "second.mkv", 20, DateTimeOffset.Parse("2026-09-02T00:00:00Z"));
@@ -97,7 +99,8 @@ public sealed class PlaybackQueuePreparationTests
 
             var selectedFirst = await store.GetNextAsync(room.Id);
             Assert.Equal(first.Id, selectedFirst?.QueueItemId);
-            Assert.NotNull(selectedFirst?.PreflightFailure);
+            Assert.Equal(firstMedia.Id, selectedFirst?.MediaFileId);
+            Assert.Null(selectedFirst?.PreflightFailure);
             Assert.Empty(probe.Paths);
             Assert.Null(firstMedia.ProbeFingerprint);
             Assert.Null(secondMedia.ProbeFingerprint);

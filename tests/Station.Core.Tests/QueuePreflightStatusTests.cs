@@ -11,9 +11,11 @@ namespace Station.Core.Tests;
 public sealed class QueuePreflightStatusTests
 {
     [Theory]
-    [InlineData(true, QueueItemStatus.Waiting)]
-    [InlineData(false, QueueItemStatus.Waiting)]
-    public async Task Probe_failure_is_advisory_and_does_not_skip_the_song(bool succeeds, QueueItemStatus expected)
+    [InlineData(true, AvailabilityStatus.Available)]
+    [InlineData(false, AvailabilityStatus.Available)]
+    [InlineData(true, AvailabilityStatus.Unknown)]
+    [InlineData(false, AvailabilityStatus.Unknown)]
+    public async Task Probe_failure_is_advisory_and_does_not_skip_the_song(bool succeeds, AvailabilityStatus sourceAvailability)
     {
         var path = Path.Combine(Path.GetTempPath(), $"ai-ktv-preflight-{Guid.NewGuid():N}.db");
         try
@@ -22,7 +24,7 @@ public sealed class QueuePreflightStatusTests
             await database.Database.MigrateAsync();
             var room = new RoomSession { JoinCode = "ABC234", CreatedAt = DateTimeOffset.UtcNow };
             var guest = new Guest { RoomSession = room, Nickname = "访客1", TokenHash = "hash", JoinedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
-            var source = new MediaSource { Name = "fixture", RootPath = Path.GetTempPath(), Availability = AvailabilityStatus.Available };
+            var source = new MediaSource { Name = "fixture", RootPath = Path.GetTempPath(), Availability = sourceAvailability };
             var song = new Song { Title = "测试歌", Availability = AvailabilityStatus.Available };
             song.MediaFiles.Add(new MediaFile { Song = song, MediaSource = source, RelativePath = "test.mkv", SizeBytes = 1, LastWriteTime = DateTimeOffset.UnixEpoch, Availability = AvailabilityStatus.Available });
             var item = new QueueItem { RoomSession = room, Song = song, RequestedByGuest = guest, Position = 1024, Status = QueueItemStatus.Probing, RequestedAt = DateTimeOffset.UtcNow };
@@ -32,8 +34,8 @@ public sealed class QueuePreflightStatusTests
             var probe = new Probe(succeeds);
             Assert.True(await new EfQueuePreflightService(database, probe, notifier).ProbeNextWaitingAsync(room.Id));
 
-            Assert.Equal(expected, (await database.QueueItems.SingleAsync()).Status);
-            Assert.Equal((item.Id, expected), Assert.Single(notifier.Changes));
+            Assert.Equal(QueueItemStatus.Waiting, (await database.QueueItems.SingleAsync()).Status);
+            Assert.Equal((item.Id, QueueItemStatus.Waiting), Assert.Single(notifier.Changes));
             Assert.Equal(succeeds ? 1 : 3, probe.Calls);
             Assert.Equal(succeeds ? null : "media_probe.failed", (await database.MediaFiles.SingleAsync()).LastErrorCode);
         }

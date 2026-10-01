@@ -118,6 +118,24 @@ public sealed class MediaScanServiceTests
         var result = await scanner.ScanAsync(source.Id);
         Assert.Equal(1, result.Value.ErrorCount);
         Assert.Equal(AvailabilityStatus.Available, (await database.MediaFiles.SingleAsync()).Availability);
+        Assert.Equal(AvailabilityStatus.Available, source.Availability);
+    }
+
+    [Fact]
+    public async Task Root_enumeration_error_marks_source_unknown_without_deleting_index()
+    {
+        await using var database = CreateDatabase();
+        await database.Database.EnsureCreatedAsync();
+        var source = new MediaSource { Name = "Fixture", RootPath = "unused", Availability = AvailabilityStatus.Available };
+        database.MediaSources.Add(source);
+        database.MediaFiles.Add(new MediaFile { MediaSource = source, RelativePath = "kept.mkv", Song = new Song { Title = "Kept", NormalizedTitle = "kept" }, Availability = AvailabilityStatus.Available });
+        await database.SaveChangesAsync();
+
+        var result = await new MediaScanService(new EfMediaScanRepository(database), new ErrorEnumerator(".")).ScanAsync(source.Id);
+
+        Assert.Equal(1, result.Value.ErrorCount);
+        Assert.Equal(AvailabilityStatus.Unknown, source.Availability);
+        Assert.Equal(AvailabilityStatus.Available, (await database.MediaFiles.SingleAsync()).Availability);
     }
 
     [Fact]
@@ -160,7 +178,7 @@ public sealed class MediaScanServiceTests
     }
 
     [Fact]
-    public async Task Probe_failure_marks_file_unreadable_without_removing_index()
+    public async Task Incremental_probe_failure_keeps_source_available_and_file_unreadable()
     {
         await using var database = CreateDatabase();
         await database.Database.EnsureCreatedAsync();
@@ -169,13 +187,14 @@ public sealed class MediaScanServiceTests
         await database.SaveChangesAsync();
         var scanner = new MediaScanService(new EfMediaScanRepository(database), new SingleFileEnumerator(), mediaProbe: new FailedProbe());
 
-        var result = await scanner.ScanAsync(source.Id);
+        var result = await scanner.ScanAsync(source.Id, Guid.NewGuid(), new Progress<MediaScanProgress>(), MediaScanMode.IncrementalOutsideStableRootDirectories);
 
         Assert.Equal(1, result.Value.ErrorCount);
         Assert.Equal(1, await database.MediaFiles.CountAsync());
         var file = await database.MediaFiles.SingleAsync();
         Assert.Equal(AvailabilityStatus.Unreadable, file.Availability);
         Assert.Equal("media_probe.process_failed", file.LastErrorCode);
+        Assert.Equal(AvailabilityStatus.Available, source.Availability);
     }
 
     [Fact]
@@ -273,11 +292,11 @@ public sealed class MediaScanServiceTests
         return new StationDbContext(new DbContextOptionsBuilder<StationDbContext>().UseSqlite(connection, contextOwnsConnection: true).Options);
     }
 
-    private sealed class ErrorEnumerator : IMediaFileEnumerator
+    private sealed class ErrorEnumerator(string relativePath = "blocked") : IMediaFileEnumerator
     {
         public async IAsyncEnumerable<MediaEnumerationEntry> EnumerateAsync(MediaSource source, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            await Task.Yield(); yield return MediaEnumerationEntry.Error("blocked", "scan.directory_unreadable");
+            await Task.Yield(); yield return MediaEnumerationEntry.Error(relativePath, "scan.directory_unreadable");
         }
     }
 
