@@ -1,3 +1,4 @@
+using System.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Station.Infrastructure.Persistence;
@@ -7,6 +8,7 @@ using Station.Application.Health;
 using Station.Application.Queue;
 using Station.Application.Rooms;
 using Station.Application.Search;
+using Station.Domain.Models;
 
 namespace Station.Desktop.Services;
 
@@ -29,6 +31,25 @@ public sealed class DesktopDataFacade(Func<IServiceProvider> server) :
             await using var scope = server().CreateAsyncScope();
             await operation(scope.ServiceProvider.GetRequiredService<TService>()).ConfigureAwait(false);
         }, token);
+
+    public Task RemapImportedCatalogRootAsync(string mountRoot, CancellationToken cancellationToken = default) =>
+        Run((StationDbContext database) => RemapAsync(database, mountRoot, cancellationToken), cancellationToken);
+
+    private static async Task RemapAsync(StationDbContext database, string mountRoot, CancellationToken cancellationToken)
+    {
+        var sources = await database.MediaSources.Where(item => item.Name == "115 JSON 曲库").ToListAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(mountRoot))
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mountRoot));
+            foreach (var source in sources)
+            {
+                source.RootPath = root;
+                source.Availability = Directory.Exists(root) ? AvailabilityStatus.Available : AvailabilityStatus.Offline;
+            }
+        }
+        else foreach (var source in sources) source.Availability = AvailabilityStatus.Offline;
+        await database.SaveChangesAsync(cancellationToken);
+    }
 
     public Task<Result<QueueEntry>> RequestAsync(RoomIdentity identity, Guid songId, CancellationToken cancellationToken = default) =>
         Run((RoomQueueService x) => x.RequestAsync(identity, songId, cancellationToken), cancellationToken);

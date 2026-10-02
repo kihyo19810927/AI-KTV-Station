@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using Station.Application.Configuration;
+using Station.Desktop.Services;
 
 namespace Station.Desktop.ViewModels;
 
@@ -8,6 +9,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly IStationSettingsStore store;
     private readonly IDiagnosticExportService diagnostics;
     private readonly ILocalDiagnosticLog log;
+    private readonly DesktopDataFacade? dataFacade;
     private string bindAddress;
     private int port;
     private string dataDirectory;
@@ -16,9 +18,9 @@ public sealed class SettingsViewModel : ObservableObject
     private string statusMessage = "设置保存在当前 Windows 用户目录";
     private StationOptions current;
 
-    public SettingsViewModel(IStationSettingsStore store, IDiagnosticExportService diagnostics, ILocalDiagnosticLog log, StationOptions options)
+    public SettingsViewModel(IStationSettingsStore store, IDiagnosticExportService diagnostics, ILocalDiagnosticLog log, StationOptions options, DesktopDataFacade? dataFacade = null)
     {
-        this.store = store; this.diagnostics = diagnostics; this.log = log; current = options;
+        this.store = store; this.diagnostics = diagnostics; this.log = log; this.dataFacade = dataFacade; current = options;
         bindAddress = options.Server.BindAddress; port = options.Server.Port; dataDirectory = options.Storage.DataDirectory; mediaMountRoot = options.Storage.MediaMountRoot; commandTimeoutSeconds = options.Player.CommandTimeoutSeconds;
         SaveCommand = new AsyncRelayCommand(SaveAsync); ExportDiagnosticsCommand = new AsyncRelayCommand(ExportDiagnosticsAsync);
     }
@@ -37,7 +39,9 @@ public sealed class SettingsViewModel : ObservableObject
         var next = new StationOptions { Server = new() { BindAddress = BindAddress, Port = Port }, Storage = new() { DataDirectory = DataDirectory, MediaMountRoot = MediaMountRoot }, Player = new() { CommandTimeoutSeconds = CommandTimeoutSeconds }, Scanning = current.Scanning };
         var result = await store.SaveAsync(next);
         if (result.IsFailure) { StatusMessage = result.Error.Message; return; }
-        current = next; await log.WriteAsync("Information", "settings.saved", "Local settings were saved; restart may be required."); StatusMessage = "设置已保存；挂载路径会在下次 JSON 增量导入时作为曲库映射生效，其他设置重启后生效";
+        current = next;
+        if (dataFacade is not null) await dataFacade.RemapImportedCatalogRootAsync(next.Storage.MediaMountRoot);
+        await log.WriteAsync("Information", "settings.saved", "Local settings were saved; restart may be required."); StatusMessage = "设置已保存；挂载路径立即生效，其他设置重启后生效";
     }
 
     public async Task ExportDiagnosticsAsync()

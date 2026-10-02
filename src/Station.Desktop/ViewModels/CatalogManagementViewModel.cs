@@ -22,19 +22,18 @@ public sealed class CatalogManagementViewModel : ObservableObject
     private int? editYear;
     private readonly ICatalogJsonImportService importer;
     private readonly ICatalogImportFilePicker importFilePicker;
+    private readonly IStationSettingsStore settingsStore;
     private string importFilePath = string.Empty;
-    private string importMountRoot = string.Empty;
     private bool isImporting;
 
-    public CatalogManagementViewModel(ISongSearchIndex search, ICatalogAdminService catalog, ICatalogJsonImportService importer, ICatalogImportFilePicker importFilePicker, StationOptions options)
+    public CatalogManagementViewModel(ISongSearchIndex search, ICatalogAdminService catalog, ICatalogJsonImportService importer, ICatalogImportFilePicker importFilePicker, IStationSettingsStore settingsStore)
     {
-        this.search = search; this.catalog = catalog; this.importer = importer; this.importFilePicker = importFilePicker;
+        this.search = search; this.catalog = catalog; this.importer = importer; this.importFilePicker = importFilePicker; this.settingsStore = settingsStore;
         SearchCommand = new AsyncRelayCommand(SearchAsync);
         SelectSongCommand = new AsyncRelayCommand<SongSearchItem>(item => SelectSongAsync(item.SongId));
         SaveMetadataCommand = new AsyncRelayCommand(SaveMetadataAsync);
         var bundledIndex = Path.Combine(AppContext.BaseDirectory, "initial-library", "ktv_songs_index.jsonl");
         if (File.Exists(bundledIndex)) importFilePath = bundledIndex;
-        importMountRoot = options.Storage.MediaMountRoot;
         SelectImportFileCommand = new RelayCommand<object?>(_ => SelectImportFile());
         ImportCatalogCommand = new AsyncRelayCommand(ImportCatalogAsync, () => !IsImporting);
     }
@@ -54,7 +53,6 @@ public sealed class CatalogManagementViewModel : ObservableObject
     public string? EditQuality { get => editQuality; set => SetProperty(ref editQuality, value); }
     public int? EditYear { get => editYear; set => SetProperty(ref editYear, value); }
     public string ImportFilePath { get => importFilePath; set => SetProperty(ref importFilePath, value); }
-    public string ImportMountRoot { get => importMountRoot; set => SetProperty(ref importMountRoot, value); }
     public bool IsImporting { get => isImporting; private set { if (SetProperty(ref isImporting, value)) ((AsyncRelayCommand)ImportCatalogCommand).NotifyCanExecuteChanged(); } }
 
     public Task InitializeAsync() => SearchAsync();
@@ -86,11 +84,14 @@ public sealed class CatalogManagementViewModel : ObservableObject
 
     private async Task ImportCatalogAsync()
     {
+        var settings = await settingsStore.LoadAsync();
+        if (settings.IsFailure) { StatusMessage = settings.Error.Message; return; }
+        if (string.IsNullOrWhiteSpace(settings.Value.Storage.MediaMountRoot)) { StatusMessage = "请先在设置中保存媒体挂载路径"; return; }
         IsImporting = true; StatusMessage = "正在增量导入曲库…";
         var progress = new Progress<CatalogImportProgress>(x => StatusMessage = $"已读取 {x.Read:N0} · 新增 {x.Added:N0} · 跳过 {x.Skipped:N0} · 错误 {x.Errors:N0}");
         try
         {
-            var result = await importer.ImportAsync(ImportFilePath, ImportMountRoot, progress);
+            var result = await importer.ImportAsync(ImportFilePath, settings.Value.Storage.MediaMountRoot, progress);
             if (result.IsSuccess)
             {
                 await SearchAsync();

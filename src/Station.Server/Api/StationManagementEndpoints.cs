@@ -6,9 +6,11 @@ using Station.Application.Library;
 using Station.Application.Playback;
 using Station.Application.Rooms;
 using Station.Application.Scanning;
+using Station.Domain.Models;
 using Station.Server.Security;
 using Station.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -198,20 +200,36 @@ public static class StationManagementEndpoints
         return result.IsSuccess ? Results.Ok(result.Value) : StationApiEndpoints.Problem(result.Error);
     }
 
-    private static async Task<IResult> SaveSettingsAsync(HttpContext context, StationOptions options, IStationSettingsStore store, ILocalDiagnosticLog log, CancellationToken cancellationToken)
+    private static async Task<IResult> SaveSettingsAsync(HttpContext context, [FromBody] StationOptions options, IStationSettingsStore store, StationDbContext database, ILocalDiagnosticLog log, CancellationToken cancellationToken)
     {
         if (!IsLocal(context)) return LocalOnly();
         var result = await store.SaveAsync(options, cancellationToken);
         if (result.IsFailure) return StationApiEndpoints.Problem(result.Error);
+        var sources = await database.MediaSources.Where(item => item.Name == ImportedCatalogSourceName).ToListAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(options.Storage.MediaMountRoot))
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Storage.MediaMountRoot));
+            foreach (var source in sources)
+            {
+                source.RootPath = root;
+                source.Availability = Directory.Exists(root) ? AvailabilityStatus.Available : AvailabilityStatus.Offline;
+            }
+        }
+        else foreach (var source in sources) source.Availability = AvailabilityStatus.Offline;
+        await database.SaveChangesAsync(cancellationToken);
         await log.WriteAsync("Information", "settings.saved", "Local settings were saved; restart is required for active server settings.", cancellationToken);
         return Results.Accepted("/api/manage/settings", new { restartRequired = true });
     }
 
-    private static async Task<IResult> ImportCatalogAsync(HttpContext context, LocalCatalogImportRequest request, ICatalogJsonImportService importer, ILocalDiagnosticLog log, CancellationToken cancellationToken)
+    private static async Task<IResult> ImportCatalogAsync(HttpContext context, LocalCatalogImportRequest request, ICatalogJsonImportService importer, IStationSettingsStore store, ILocalDiagnosticLog log, CancellationToken cancellationToken)
     {
         if (!IsLocal(context)) return LocalOnly();
         if (request is null) return StationApiEndpoints.Problem(new Error("catalog.import_required", "Import details are required."));
-        var result = await importer.ImportAsync(request.IndexPath ?? string.Empty, request.MountRoot ?? string.Empty, cancellationToken: cancellationToken);
+        var settings = await store.LoadAsync(cancellationToken);
+        if (settings.IsFailure) return StationApiEndpoints.Problem(settings.Error);
+        if (string.IsNullOrWhiteSpace(settings.Value.Storage.MediaMountRoot))
+            return StationApiEndpoints.Problem(new Error("catalog.mount_root_required", "请先在设置中保存媒体挂载路径。"));
+        var result = await importer.ImportAsync(request.IndexPath ?? string.Empty, settings.Value.Storage.MediaMountRoot, cancellationToken: cancellationToken);
         if (result.IsFailure) return StationApiEndpoints.Problem(result.Error);
         await log.WriteAsync("Information", "catalog.imported", $"Portable catalog import completed: added={result.Value.Added}; skipped={result.Value.Skipped}; errors={result.Value.Errors}.", cancellationToken);
         return Results.Ok(result.Value);
@@ -219,24 +237,25 @@ public static class StationManagementEndpoints
 
     private static async Task<IResult> ScanCatalogForNewFilesAsync(
         HttpContext context,
-        LocalCatalogScanRequest request,
         StationDbContext database,
         IScanCoordinator scans,
+        IStationSettingsStore store,
         CancellationToken cancellationToken)
     {
         if (!IsLocal(context)) return LocalOnly();
-        if (string.IsNullOrWhiteSpace(request.MountRoot))
-            return StationApiEndpoints.Problem(new Error("catalog.mount_root_required", "当前媒体挂载路径不能为空。"));
+        var settings = await store.LoadAsync(cancellationToken);
+        if (settings.IsFailure) return StationApiEndpoints.Problem(settings.Error);
+        if (string.IsNullOrWhiteSpace(settings.Value.Storage.MediaMountRoot))
+            return StationApiEndpoints.Problem(new Error("catalog.mount_root_required", "请先在设置中保存媒体挂载路径。"));
         string root;
-        try { root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.MountRoot)); }
+        try { root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.Value.Storage.MediaMountRoot)); }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return StationApiEndpoints.Problem(new Error("catalog.mount_root_invalid", "当前媒体挂载路径无效。"));
         }
 
-        const string sourceName = "115 JSON 曲库";
         var source = await database.MediaSources
-            .Where(item => item.Name == sourceName && item.IsEnabled)
+            .Where(item => item.Name == ImportedCatalogSourceName && item.IsEnabled)
             .OrderBy(source => source.Id)
             .FirstOrDefaultAsync(cancellationToken);
         if (source is null)
@@ -301,9 +320,9 @@ public static class StationManagementEndpoints
 
     private static bool IsLocal(HttpContext context) => LocalRequestPolicy.IsLocal(context.Connection.RemoteIpAddress);
     private static IResult LocalOnly() => StationApiEndpoints.Problem(new Error("auth.local_only", "Station management is available only on the host."));
+    private const string ImportedCatalogSourceName = "115 JSON 曲库";
 
-    public sealed record LocalCatalogImportRequest(string? IndexPath, string? MountRoot);
-    public sealed record LocalCatalogScanRequest(string? MountRoot);
+    public sealed record LocalCatalogImportRequest(string? IndexPath);
     public sealed record LocalQrOverlayRequest(string? Content);
     public sealed record DesktopFavoriteRequest(bool Favorite);
     public sealed record LocalHostRoomRequest(string? HostNickname, int? MaxQueuedSongsPerGuest);

@@ -1,5 +1,6 @@
 using Station.Application.Catalog;
 using Station.Application.Common;
+using Station.Application.Configuration;
 using Station.Application.Search;
 using Station.Desktop.Services;
 using Station.Desktop.ViewModels;
@@ -13,7 +14,7 @@ public sealed class CatalogManagementViewModelTests
     public async Task Initialization_searches_existing_index_without_importing()
     {
         var search = new FakeSearch(); var importer = new FakeImporter();
-        var viewModel = new CatalogManagementViewModel(search, new FakeCatalog(), importer, new FakePicker(null), new Station.Application.Configuration.StationOptions());
+        var viewModel = new CatalogManagementViewModel(search, new FakeCatalog(), importer, new FakePicker(null), new FakeSettingsStore());
 
         await viewModel.InitializeAsync();
 
@@ -21,10 +22,10 @@ public sealed class CatalogManagementViewModelTests
     }
 
     [Fact]
-    public async Task Import_uses_selected_json_and_mount_root_then_refreshes_search()
+    public async Task Import_uses_selected_json_and_saved_mount_root_then_refreshes_search()
     {
         var search = new FakeSearch(); var importer = new FakeImporter();
-        var viewModel = new CatalogManagementViewModel(search, new FakeCatalog(), importer, new FakePicker(@"D:\fixture\曲库.jsonl"), new Station.Application.Configuration.StationOptions()) { ImportMountRoot = @"E:\KTV_TEST" };
+        var viewModel = new CatalogManagementViewModel(search, new FakeCatalog(), importer, new FakePicker(@"D:\fixture\曲库.jsonl"), new FakeSettingsStore(@"E:\KTV_TEST"));
         viewModel.SelectImportFileCommand.Execute(null);
 
         viewModel.ImportCatalogCommand.Execute(null);
@@ -62,4 +63,11 @@ public sealed class CatalogManagementViewModelTests
         }
     }
     private sealed class FakePicker(string? path) : ICatalogImportFilePicker { public string? Pick() => path; }
+    private sealed class FakeSettingsStore(string mountRoot = "") : IStationSettingsStore
+    {
+        public Task<Result<StationOptions>> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<StationOptions>.Success(new StationOptions { Storage = new StorageOptions { MediaMountRoot = mountRoot } }));
+        public Task<Result<bool>> SaveAsync(StationOptions options, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<bool>.Success(true));
+    }
 }
