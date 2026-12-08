@@ -51,10 +51,16 @@ public static class StationManagementEndpoints
         StationDbContext database, Station.Infrastructure.Search.ArtistLexicon lexicon, CancellationToken cancellationToken)
     {
         if (!IsLocal(context)) return LocalOnly();
+        return Results.Ok(new { imageUrl = await ResolveSongArtworkAsync(songId, database, lexicon, cancellationToken) });
+    }
+
+    internal static async Task<string?> ResolveSongArtworkAsync(Guid songId,
+        StationDbContext database, Station.Infrastructure.Search.ArtistLexicon lexicon, CancellationToken cancellationToken)
+    {
         var names = await database.Songs.AsNoTracking().Where(song => song.Id == songId)
             .SelectMany(song => song.Artists).OrderBy(link => link.Order)
             .Select(link => link.Artist.Name).ToArrayAsync(cancellationToken);
-        return Results.Ok(new { imageUrl = names.Select(name => lexicon.Resolve(name).ImageUrl).FirstOrDefault(url => !string.IsNullOrWhiteSpace(url)) });
+        return names.Select(name => lexicon.Resolve(name).ImageUrl).FirstOrDefault(url => !string.IsNullOrWhiteSpace(url));
     }
 
     private static async Task<IResult> GetDesktopFavoritesAsync(

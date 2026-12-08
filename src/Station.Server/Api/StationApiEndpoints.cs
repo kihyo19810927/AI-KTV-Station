@@ -8,6 +8,8 @@ using Station.Application.Rooms;
 using Station.Application.Search;
 using Station.Server.Realtime;
 using Station.Server.Security;
+using Station.Infrastructure.Persistence;
+using Station.Infrastructure.Search;
 
 namespace Station.Server.Api;
 
@@ -25,6 +27,7 @@ public static class StationApiEndpoints
 
         api.MapGet("/catalog/search", SearchAsync).WithName("SearchCatalog");
         api.MapGet("/catalog/artists", BrowseArtistsAsync).WithName("BrowseArtists");
+        api.MapGet("/catalog/songs/{songId:guid}/artwork", GetSongArtworkAsync).WithName("GetSongArtwork");
         api.MapGet("/queue", GetQueueAsync).WithName("GetQueue");
         api.MapPost("/queue", RequestSongAsync).WithName("RequestSong");
         api.MapDelete("/queue/{itemId:guid}", RemoveQueueItemAsync).WithName("RemoveQueueItem");
@@ -57,6 +60,10 @@ public static class StationApiEndpoints
         api.MapPost("/playback/subtitle", SelectSubtitleAsync).WithName("SelectSubtitleTrack");
         return endpoints;
     }
+
+    private static async Task<IResult> GetSongArtworkAsync(Guid songId, StationDbContext database,
+        ArtistLexicon lexicon, CancellationToken cancellationToken) =>
+        Results.Ok(new { imageUrl = await StationManagementEndpoints.ResolveSongArtworkAsync(songId, database, lexicon, cancellationToken) });
 
     private static async Task<IResult> CreateRoomAsync(
         HttpContext context,

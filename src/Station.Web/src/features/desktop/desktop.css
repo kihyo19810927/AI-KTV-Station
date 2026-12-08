@@ -277,8 +277,11 @@
   .ktv-playback-diagnostic small { color: #d8b4c3; font-size: 11px; }
 .ktv-large-seek { width: 100%; margin-top: 12px; accent-color: var(--ktv-purple); cursor: pointer; }
 .ktv-playback-main .ktv-player-actions { justify-content: flex-start; grid-template-columns: repeat(5, minmax(44px, 64px)); }
+.ktv-playback-main .ktv-player-actions.volume-open { grid-template-columns: repeat(5, minmax(44px, 64px)) minmax(150px, 1fr); }
 .ktv-playback-main .ktv-player-actions button { min-width: 44px; height: 44px; padding: 0 10px; }
 .ktv-playback-main .ktv-player-actions svg { width: 22px; height: 22px; }
+.ktv-inline-volume { min-width: 0; min-height: 44px; display: grid; grid-template-columns: auto minmax(90px, 1fr); align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--ktv-line); border-radius: 10px; color: var(--ktv-muted); background: rgba(9, 7, 20, .35); font-size: 11px; white-space: nowrap; }
+.ktv-inline-volume input { min-width: 0; }
 .ktv-effects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--ktv-line); }
 .ktv-effects > span { margin-right: 4px; color: var(--ktv-muted); font-size: 12px; }
 .ktv-effects .ktv-ghost-button { min-height: 32px; padding: 0 10px; font-size: 12px; }

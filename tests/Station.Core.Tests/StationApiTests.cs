@@ -108,12 +108,32 @@ public sealed class StationApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("/api/rooms/join", document);
         Assert.Contains("/api/catalog/search", document);
+        Assert.Contains("/api/catalog/songs/{songId}/artwork", document);
         Assert.Contains("/api/queue", document);
         Assert.Contains("/api/playback/volume", document);
         Assert.Contains("/api/playback/skip", document);
         Assert.DoesNotContain("RootPath", document, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("RelativePath", document, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("TokenHash", document, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Room_song_artwork_is_available_to_an_authenticated_guest_without_using_management_api()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var createResponse = await client.PostAsJsonAsync("/api/rooms", new { maxQueuedSongsPerGuest = 3, hostNickname = "主控" });
+        var created = await createResponse.Content.ReadFromJsonAsync<RoomCreatedResponse>(JsonOptions);
+        var joinResponse = await client.PostAsJsonAsync("/api/rooms/join", new { joinCode = created!.Room.JoinCode, nickname = "手机" });
+        var guest = await joinResponse.Content.ReadFromJsonAsync<IssuedRoomToken>(JsonOptions);
+        var songs = await SeedCatalogAsync(factory);
+        SetBearer(client, guest!.Token);
+
+        var response = await client.GetAsync($"/api/catalog/songs/{songs[0]}/artwork");
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("imageUrl").ValueKind);
     }
 
     [Fact]

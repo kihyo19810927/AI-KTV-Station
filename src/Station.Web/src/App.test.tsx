@@ -221,6 +221,12 @@ describe('mobile application shell', () => {
     fireEvent.error(screen.getByRole('img', { name: 'Beyond' }))
     expect(screen.queryByRole('img', { name: 'Beyond' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('slider', { name: '播放进度' })).toHaveLength(1)
+    expect(screen.queryByRole('slider', { name: '音量' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '音量' }))
+    expect(screen.getByRole('slider', { name: '音量' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '调整音量' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '音量' }))
+    expect(screen.queryByRole('slider', { name: '音量' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '音量' }))
     fireEvent.change(screen.getByRole('slider', { name: '音量' }), { target: { value: '48' } })
     fireEvent.click(screen.getByRole('button', { name: '原唱伴奏' }))
@@ -299,7 +305,62 @@ describe('mobile application shell', () => {
   })
   it('subscribes without putting the token in the hub URL and renders playback controls on their own tab', async () => {
     realtime.snapshot = { version: 8, roomId: 'room-1', queue: [{ id: 'playing-1', songId: 'song-1', title: '正在唱的歌', requestedByGuestId: 'guest-1', requestedByNickname: '小明', position: 1, status: 'Playing', requestedAt: '2026-09-10T00:00:00Z' }], playback: { playbackId: 'p1', state: 'Playing', position: '00:00:03' } }
-    sessionStorage.setItem('ai-ktv-station.room-session.v1', JSON.stringify(validSession)); renderApp('/room/playback'); await screen.findByText('正在唱的歌'); expect(screen.getByRole('button', { name: '暂停' })).toBeInTheDocument(); expect(screen.getByRole('button', { name: '切歌' })).toBeInTheDocument(); expect(realtime.lastUrl).toBe('/hubs/room'); expect(realtime.lastUrl).not.toContain('short-lived-token'); expect(realtime.invokeArgs).toEqual(['Subscribe', 'short-lived-token', null])
+    sessionStorage.setItem('ai-ktv-station.room-session.v1', JSON.stringify(validSession)); renderApp('/room/playback'); await screen.findByText('正在唱的歌'); expect(screen.getByRole('button', { name: '暂停' })).toBeInTheDocument(); expect(screen.getByRole('button', { name: '重唱' })).toBeInTheDocument(); expect(screen.getByRole('button', { name: '切歌' })).toBeInTheDocument(); expect(realtime.lastUrl).toBe('/hubs/room'); expect(realtime.lastUrl).not.toContain('short-lived-token'); expect(realtime.invokeArgs).toEqual(['Subscribe', 'short-lived-token', null])
+  })
+  it('uses room artwork and seek/audio commands for mobile playback', async () => {
+    realtime.snapshot = { version: 9, roomId: 'room-1', queue: [{ id: 'playing-1', songId: 'song-1', title: '海阔天空', artists: 'Beyond', requestedByGuestId: 'guest-1', requestedByNickname: '小明', position: 1, status: 'Playing', requestedAt: '2026-09-10T00:00:00Z' }], playback: { playbackId: 'p1', state: 'Playing', position: '00:00:03' } }
+    const initial = { state: 'Playing', volume: 70, audioTrackId: 1, subtitleTrackId: 3, tracks: [{ streamId: 1, type: 'Audio', title: '原唱' }, { streamId: 2, type: 'Audio', title: '伴奏' }, { streamId: 3, type: 'Subtitle', title: '中文' }] }
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const path = String(url)
+      if (path === '/api/catalog/songs/song-1/artwork') return Response.json({ imageUrl: '/beyond.png' })
+      if (path === '/api/playback/audio' && init?.method === 'POST') return Response.json({ ...initial, audioTrackId: 2 })
+      if (path === '/api/playback/seek' && init?.method === 'POST') return Response.json(initial)
+      if (path === '/api/playback') return Response.json(initial)
+      return Response.json({})
+    })
+    sessionStorage.setItem('ai-ktv-station.room-session.v1', JSON.stringify(validSession)); renderApp('/room/playback')
+    expect(await screen.findByRole('img', { name: 'Beyond' })).toHaveAttribute('src', '/beyond.png')
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/manage/') && String(url).endsWith('/artwork'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '重唱' }))
+    fireEvent.click(await screen.findByRole('button', { name: '原唱伴奏' }))
+    await waitFor(() => {
+      const calls = vi.mocked(fetch).mock.calls
+      expect(calls.some(([url, init]) => String(url) === '/api/playback/seek' && init?.method === 'POST' && String(init.body).includes('"positionSeconds":0'))).toBe(true)
+      expect(calls.some(([url, init]) => String(url) === '/api/playback/audio' && init?.method === 'POST' && String(init.body).includes('"streamId":2'))).toBe(true)
+      expect(screen.getByRole('button', { name: '原唱伴奏' })).toHaveTextContent('伴奏')
+    })
+    fireEvent.error(screen.getByRole('img', { name: 'Beyond' }))
+    expect(screen.queryByRole('img', { name: 'Beyond' })).not.toBeInTheDocument()
+    expect(document.querySelector('.playback-hero .album svg')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '字幕' })).toBeInTheDocument()
+  })
+  it('falls back to the mobile music icon and does not switch a single audio track', async () => {
+    realtime.snapshot = { version: 10, roomId: 'room-1', queue: [{ id: 'playing-1', songId: 'song-1', title: '单音轨', artists: '歌手', requestedByGuestId: 'guest-1', requestedByNickname: '小明', position: 1, status: 'Playing', requestedAt: '2026-09-10T00:00:00Z' }] }
+    vi.mocked(fetch).mockImplementation(async url => {
+      const path = String(url)
+      if (path.endsWith('/artwork')) return Response.json({ imageUrl: null })
+      if (path === '/api/playback') return Response.json({ state: 'Playing', volume: 70, audioTrackId: 7, tracks: [{ streamId: 7, type: 'Audio', title: '伴奏' }] })
+      return Response.json({})
+    })
+    sessionStorage.setItem('ai-ktv-station.room-session.v1', JSON.stringify(validSession)); renderApp('/room/playback')
+    const audioButton = await screen.findByRole('button', { name: '原唱伴奏' })
+    expect(audioButton).toBeDisabled(); expect(audioButton).toHaveTextContent('伴奏')
+    fireEvent.click(audioButton)
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/playback/audio')).toBe(false)
+    expect(document.querySelector('.playback-hero .album svg')).toBeInTheDocument()
+  })
+  it('falls back to the mobile music icon when the room artwork request fails', async () => {
+    realtime.snapshot = { version: 11, roomId: 'room-1', queue: [{ id: 'playing-1', songId: 'song-1', title: '图片失败', artists: '歌手', requestedByGuestId: 'guest-1', requestedByNickname: '小明', position: 1, status: 'Playing', requestedAt: '2026-09-10T00:00:00Z' }] }
+    vi.mocked(fetch).mockImplementation(async url => {
+      const path = String(url)
+      if (path.endsWith('/artwork')) throw new TypeError('network error')
+      if (path === '/api/playback') return Response.json({ state: 'Playing', volume: 70, tracks: [] })
+      return Response.json({})
+    })
+    sessionStorage.setItem('ai-ktv-station.room-session.v1', JSON.stringify(validSession)); renderApp('/room/playback')
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/catalog/songs/song-1/artwork')).toBe(true))
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(document.querySelector('.playback-hero .album svg')).toBeInTheDocument()
   })
   it('toggles a favorite from discovery', async () => {
     const song = { songId: 'song-1', title: '收藏测试歌', artists: '歌手', availability: 'Available' }
